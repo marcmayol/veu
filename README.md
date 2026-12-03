@@ -9,7 +9,7 @@ construye el dictado.
 
 ## Instalar
 
-Descarga `veu.exe` y ábrelo. No hace falta Python, ni permisos de administrador, ni ningún paso más:
+Descarga [`veu.exe`](https://github.com/marcmayol/veu/releases/latest/download/veu.exe) y ábrelo. No hace falta Python, ni permisos de administrador, ni ningún paso más:
 
 - Veu se copia a `%LOCALAPPDATA%\Programs\Veu`, se pone en el menú Inicio y en «Aplicaciones instaladas», y arranca con Windows.
 - La primera vez descarga el motor (sherpa-onnx, dos DLL) y el modelo (Parakeet TDT 0.6b v3 int8, unos 640 MB) a `%LOCALAPPDATA%\Veu`. Si Debrief ya los tiene en el equipo, Veu usa los suyos y no descarga nada.
