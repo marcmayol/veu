@@ -17,11 +17,14 @@ pub struct Config {
     pub mantener_ms: u64,
     pub punto_final: bool,
     pub reemplazos: BTreeMap<String, String>,
+    pub vocabulario: Vec<String>,
+    pub peso_vocabulario: f32,
     pub excluir_apps: Vec<String>,
     pub activar_desactivar: String,
     pub hilos: i32,
     pub microfono: Option<String>,
     pub arrancar_con_windows: bool,
+    pub guardar_audio: bool,
 }
 
 impl Default for Config {
@@ -32,11 +35,14 @@ impl Default for Config {
             mantener_ms: 350,
             punto_final: true,
             reemplazos: reemplazos.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+            vocabulario: Vec::new(),
+            peso_vocabulario: 1.5,
             excluir_apps: TERMINALES.iter().map(|t| t.to_string()).collect(),
             activar_desactivar: "ctrl+alt+espacio".into(),
             hilos: 4,
             microfono: None,
             arrancar_con_windows: true,
+            guardar_audio: false,
         }
     }
 }
@@ -57,6 +63,10 @@ fn defecto() -> Value {
             "Lora": "LoRA"
         },
         "_reemplazos": "Palabra o frase que entiende mal -> la buena. No distingue mayúsculas.",
+        "vocabulario": [],
+        "_vocabulario": "Nombres y palabras que usas y Veu no conoce, escritos como los quieres: [\"Itziar\", \"LangChain\", \"help desk\"]. Veu los prefiere al reconocer. Úsalo cuando cada vez entiende algo distinto; si siempre se equivoca igual, basta un reemplazo.",
+        "peso_vocabulario": 1.5,
+        "_peso_vocabulario": "Cuánto prefiere el vocabulario. Súbelo (2, 3) si aún no lo coge; bájalo si mete esas palabras donde no van.",
         "excluir_apps": TERMINALES,
         "_excluir_apps": "Programas donde Veu no hace nada. Por defecto los terminales, donde Claude Code y otros agentes ya tienen su propio dictado. [] para dictar en todas partes.",
         "activar_desactivar": "ctrl+alt+espacio",
@@ -64,7 +74,9 @@ fn defecto() -> Value {
         "hilos": 4,
         "microfono": null,
         "_microfono": "null = el predeterminado de Windows; o parte de su nombre.",
-        "arrancar_con_windows": true
+        "arrancar_con_windows": true,
+        "guardar_audio": false,
+        "_guardar_audio": "true guarda los 50 últimos dictados (audio y texto) en %LOCALAPPDATA%\\Veu\\grabaciones, para probar mejoras con tu voz. No salen de tu PC."
     })
 }
 
@@ -129,8 +141,13 @@ impl Config {
         }
         let mut v = defecto();
         if let (Some(o), Some(Value::Object(d))) = (v.as_object_mut(), leer_disco()) {
+            // Las opciones nuevas de una versión nueva se añaden al fichero para que se vean
+            let faltan = o.keys().any(|k| !d.contains_key(k));
             for (k, val) in d {
                 o.insert(k, val);
+            }
+            if faltan {
+                escribir_disco(&v);
             }
         }
         serde_json::from_value(v).unwrap_or_else(|e| {

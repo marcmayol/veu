@@ -18,6 +18,7 @@ mod recursos;
 mod registro;
 mod sherpa;
 mod texto;
+mod vocabulario;
 mod win;
 
 use std::path::Path;
@@ -85,7 +86,8 @@ fn linea_de_ordenes(args: &[String]) -> Result<(), String> {
             let (bin, modelo) = recursos::preparar()?;
             sherpa::cargar(&bin)?;
             let t = std::time::Instant::now();
-            let rec = sherpa::Reconocedor::nuevo(&modelo, cfg.hilos)?;
+            let fichero = vocabulario::preparar(&cfg.vocabulario, &modelo)?;
+            let rec = sherpa::Reconocedor::nuevo(&modelo, cfg.hilos, fichero.as_deref().map(|f| (f, cfg.peso_vocabulario)))?;
             eprintln!("modelo cargado en {:.1} s", t.elapsed().as_secs_f32());
             let audio = audio::leer_wav(ruta)?;
             let t = std::time::Instant::now();

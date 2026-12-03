@@ -22,7 +22,9 @@ Mantén pulsada la barra espaciadora, habla y suelta: el texto aparece donde est
 
 Todo va en local y en CPU: 5 segundos de audio se transcriben en unos 0,3 segundos.
 
-La configuración está en `%APPDATA%\Veu\veu.json` (icono de la bandeja → Configuración…). Cada campo lleva su explicación al lado, y los cambios se aplican al guardar el fichero, sin reiniciar. Ahí van el atajo, los reemplazos de palabras que entiende mal, los programas donde no dicta y el micrófono.
+La configuración está en `%APPDATA%\Veu\veu.json` (icono de la bandeja → Configuración…). Cada campo lleva su explicación al lado, y los cambios se aplican al guardar el fichero, sin reiniciar. Ahí van el atajo, los reemplazos de palabras que entiende mal, el vocabulario, los programas donde no dicta y el micrófono.
+
+Si Veu no entiende un nombre o un término (el de una compañera, una herramienta), añádelo a `vocabulario` tal como lo escribes: `["Itziar", "LangChain", "help desk"]`. El motor prefiere esas palabras al reconocer. Usa nombres y términos concretos, no frases corrientes: con `peso_vocabulario` alto, una frase de la lista acaba apareciendo donde no la dijiste.
 
 ## Compilar
 

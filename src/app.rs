@@ -20,7 +20,7 @@ use crate::audio::{self, Grabacion, SR};
 use crate::aviso::{self, AMBAR, GRIS, ROJO, VERDE};
 use crate::config::{Config, TERMINALES, ruta_config};
 use crate::sherpa::Reconocedor;
-use crate::{instalar, recursos, sherpa, texto, win};
+use crate::{instalar, recursos, sherpa, texto, vocabulario, win};
 
 // ------------------------------------------------------------------ motor
 
@@ -33,18 +33,30 @@ struct Motor {
 }
 
 impl Motor {
-    fn cargar(&self, hilos: i32) {
+    /// Carga el modelo con el vocabulario de `cfg`. Si ya había uno, se sigue usando
+    /// hasta que el nuevo está listo.
+    fn cargar(&self, cfg: &Config) {
         let t = Instant::now();
         let r = recursos::preparar().and_then(|(bin, modelo)| {
             sherpa::cargar(&bin)?;
-            let rec = Reconocedor::nuevo(&modelo, hilos)?;
-            crate::log!("modelo cargado de {} en {:.1} s", modelo.display(), t.elapsed().as_secs_f32());
+            let fichero = vocabulario::preparar(&cfg.vocabulario, &modelo)?;
+            let rec = Reconocedor::nuevo(&modelo, cfg.hilos, fichero.as_deref().map(|f| (f, cfg.peso_vocabulario)))?;
+            crate::log!(
+                "modelo cargado de {} en {:.1} s, vocabulario de {} palabras",
+                modelo.display(),
+                t.elapsed().as_secs_f32(),
+                cfg.vocabulario.len()
+            );
             Ok(Arc::new(rec))
         });
         if let Err(e) = &r {
             crate::log!("no se pudo cargar el modelo: {e}");
         }
-        *self.estado.lock().unwrap() = Some(r);
+        let mut g = self.estado.lock().unwrap();
+        if r.is_err() && matches!(*g, Some(Ok(_))) {
+            return; // nos quedamos con el que funcionaba
+        }
+        *g = Some(r);
         self.cv.notify_all();
     }
 
@@ -134,8 +146,12 @@ fn hilo_texto(rx: Receiver<Vec<f32>>, cfg: Arc<Mutex<Config>>, motor: Arc<Motor>
         };
         let t = Instant::now();
         let bruto = rec.transcribir(&audio);
-        let texto = texto::pulir(&bruto, &cfg.lock().unwrap());
+        let c = cfg.lock().unwrap().clone();
+        let texto = texto::pulir(&bruto, &c);
         crate::log!("{:.1} s de audio en {:.2} s: {texto:?}", audio.len() as f32 / SR as f32, t.elapsed().as_secs_f32());
+        if c.guardar_audio {
+            guardar_grabacion(&audio, &bruto);
+        }
         if !texto.is_empty() {
             if let Err(e) = win::pegar(&texto) {
                 crate::log!("pegar: {e}");
@@ -144,6 +160,32 @@ fn hilo_texto(rx: Receiver<Vec<f32>>, cfg: Arc<Mutex<Config>>, motor: Arc<Motor>
             }
         }
         aviso::ocultar(0);
+    }
+}
+
+/// Guarda el dictado (wav de 16 kHz y lo que entendió) y deja solo los 50 últimos.
+fn guardar_grabacion(audio: &[f32], texto: &str) {
+    let dir = crate::config::dir_datos().join("grabaciones");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let base = dir.join(chrono::Local::now().format("%Y%m%d-%H%M%S").to_string());
+    let spec = hound::WavSpec { channels: 1, sample_rate: SR as u32, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    if let Ok(mut w) = hound::WavWriter::create(base.with_extension("wav"), spec) {
+        for &s in audio {
+            let _ = w.write_sample((s.clamp(-1.0, 1.0) * 32767.0) as i16);
+        }
+        let _ = w.finalize();
+    }
+    let _ = std::fs::write(base.with_extension("txt"), texto);
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        let mut wavs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "wav")).collect();
+        wavs.sort();
+        let sobran = wavs.len().saturating_sub(50);
+        for p in &wavs[..sobran] {
+            let _ = std::fs::remove_file(p);
+            let _ = std::fs::remove_file(p.with_extension("txt"));
+        }
     }
 }
 
@@ -225,8 +267,8 @@ pub fn correr() {
 
     let motor = Arc::new(Motor::default());
     {
-        let (m, hilos) = (motor.clone(), cfg0.hilos);
-        std::thread::spawn(move || m.cargar(hilos));
+        let (m, c) = (motor.clone(), cfg0.clone());
+        std::thread::spawn(move || m.cargar(&c));
     }
     let (tx_ev, rx_ev) = mpsc::channel();
     let (tx_audio, rx_audio) = mpsc::channel();
@@ -342,6 +384,12 @@ pub fn correr() {
                 i_terminal.set_checked(nueva.dictar_en_terminales());
                 i_arranque.set_checked(nueva.arrancar_con_windows);
                 instalar::arranque_con_windows(nueva.arrancar_con_windows);
+                let antes = cfg.lock().unwrap().clone();
+                if antes.vocabulario != nueva.vocabulario || antes.peso_vocabulario != nueva.peso_vocabulario || antes.hilos != nueva.hilos {
+                    // el modelo se rehace en segundo plano; mientras, sigue el de antes
+                    let (m, c) = (motor.clone(), nueva.clone());
+                    std::thread::spawn(move || m.cargar(&c));
+                }
                 *cfg.lock().unwrap() = nueva;
             }
         }

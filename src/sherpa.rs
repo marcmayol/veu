@@ -178,7 +178,9 @@ unsafe impl Send for Reconocedor {}
 unsafe impl Sync for Reconocedor {}
 
 impl Reconocedor {
-    pub fn nuevo(dir_modelo: &Path, hilos: i32) -> Result<Self, String> {
+    /// `palabras`: fichero de hotwords ya troceado en tokens del modelo, y cuánto pesa.
+    /// Con él se decodifica con modified_beam_search, que es el que las tiene en cuenta.
+    pub fn nuevo(dir_modelo: &Path, hilos: i32, palabras: Option<(&Path, f32)>) -> Result<Self, String> {
         let enc = cstr(&dir_modelo.join("encoder.int8.onnx"));
         let dec = cstr(&dir_modelo.join("decoder.int8.onnx"));
         let join = cstr(&dir_modelo.join("joiner.int8.onnx"));
@@ -186,6 +188,8 @@ impl Reconocedor {
         let tipo = c"nemo_transducer";
         let cpu = c"cpu";
         let greedy = c"greedy_search";
+        let beam = c"modified_beam_search";
+        let fichero = palabras.map(|(p, _)| cstr(p));
         let mut cfg: RecognizerConfig = unsafe { std::mem::zeroed() };
         cfg.feat_config = Feat { sample_rate: 16000, feature_dim: 80 };
         cfg.model_config.transducer = Transducer { encoder: enc.as_ptr(), decoder: dec.as_ptr(), joiner: join.as_ptr() };
@@ -195,6 +199,11 @@ impl Reconocedor {
         cfg.model_config.model_type = tipo.as_ptr();
         cfg.decoding_method = greedy.as_ptr();
         cfg.max_active_paths = 4;
+        if let (Some(f), Some((_, peso))) = (&fichero, palabras) {
+            cfg.decoding_method = beam.as_ptr();
+            cfg.hotwords_file = f.as_ptr();
+            cfg.hotwords_score = peso;
+        }
         let ptr = unsafe { (api().create_recognizer)(&cfg) };
         if ptr.is_null() {
             return Err(format!("sherpa-onnx no pudo cargar el modelo de {}", dir_modelo.display()));
