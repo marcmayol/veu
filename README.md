@@ -7,6 +7,38 @@ tenga el foco — sea Claude Code, el navegador o un terminal.
 Este repo va en dos fases: primero se elige motor con datos, después se
 construye el dictado.
 
+## Instalar
+
+Descarga `veu.exe` y ábrelo. No hace falta Python, ni permisos de administrador, ni ningún paso más:
+
+- Veu se copia a `%LOCALAPPDATA%\Programs\Veu`, se pone en el menú Inicio y en «Aplicaciones instaladas», y arranca con Windows.
+- La primera vez descarga el motor (sherpa-onnx, dos DLL) y el modelo (Parakeet TDT 0.6b v3 int8, unos 640 MB) a `%LOCALAPPDATA%\Veu`. Si Debrief ya los tiene en el equipo, Veu usa los suyos y no descarga nada.
+- Para actualizar, abre el `veu.exe` nuevo: cierra el que está abierto y lo sustituye.
+- Para quitarlo, desinstálalo desde «Aplicaciones instaladas». La configuración se queda.
+
+## Usar
+
+Mantén pulsada la barra espaciadora, habla y suelta: el texto aparece donde esté el cursor. Un toque corto escribe un espacio, como siempre. Esc mientras escucha cancela, y Ctrl+Alt+Espacio enciende y apaga Veu. En los terminales no hace nada, porque Claude Code y otros agentes ya tienen su propio dictado; se puede cambiar desde el icono de la bandeja.
+
+Todo va en local y en CPU: 5 segundos de audio se transcriben en unos 0,3 segundos.
+
+La configuración está en `%APPDATA%\Veu\veu.json` (icono de la bandeja → Configuración…). Cada campo lleva su explicación al lado, y los cambios se aplican al guardar el fichero, sin reiniciar. Ahí van el atajo, los reemplazos de palabras que entiende mal, los programas donde no dicta y el micrófono.
+
+## Compilar
+
+Está en Rust (`src/`). Con la toolchain `stable-x86_64-pc-windows-gnu` y MinGW en el PATH:
+
+```powershell
+cargo build --release      # target\release\veu.exe
+cargo test --release
+```
+
+Desde la línea de órdenes, `veu transcribir <wav>` prueba el motor con un fichero y `veu config` dice dónde está cada cosa.
+
+## El banco de pruebas en Python
+
+Lo que sigue es la fase 1: cómo se eligió el motor. Los scripts de Python (`evaluar.py`, `motores.py`...) siguen en el repo para repetir las mediciones; `veu.py` es el primer dictado, al que sustituye la versión en Rust.
+
 ## Dónde vive todo
 
 `C:` estaba al límite (2,6 GB libres) y la primera instalación de torch murió
@@ -113,12 +145,11 @@ obligatorio: `evaluar.py` salta los que no tengas instalados.
 Añadir uno nuevo son ~15 líneas: hereda de `Motor`, declara sus paquetes,
 implementa `cargar()` y `_transcribir()`, y regístralo en `REGISTRO`.
 
-## Fase 2 — El dictado (pendiente)
+## Fase 2: el dictado (hecha)
 
-Atajo global push-to-talk → graba mientras mantienes pulsado → transcribe con
-el motor ganador → inyecta el texto en el input enfocado.
+Está en Rust, en `src/`: ver «Instalar» y «Usar» arriba. Las dos decisiones de esta fase se mantuvieron: el texto se pega con el portapapeles y Ctrl+V (y se restaura el que había), y el atajo por defecto es mantener la barra espaciadora.
 
-Dos decisiones ya tomadas:
+Las notas originales:
 
 - **Inyección por portapapeles + Ctrl+V**, no simulando pulsaciones. Es lo
   único fiable en todas las apps, incluidas Electron y los terminales. Se

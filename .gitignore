@@ -2,3 +2,6 @@ __pycache__/
 grabaciones*/
 veu.json
 veu.log
+/target
+modelo/
+arrancar.pyw
