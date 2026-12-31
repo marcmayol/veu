@@ -10,7 +10,6 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::json;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIconBuilder};
-use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT, TranslateMessage,
 };
@@ -18,9 +17,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::atajo::{self, Atajo, Evento};
 use crate::audio::{self, Grabacion, SR};
 use crate::aviso::{self, AMBAR, GRIS, ROJO, VERDE};
-use crate::config::{Config, TERMINALES, ruta_config};
-use crate::sherpa::Reconocedor;
-use crate::{instalar, recursos, sherpa, texto, vocabulario, win};
+use crate::config::{Config, TERMINALES, dir_modelo, ruta_config};
+use crate::tiny::Reconocedor;
+use crate::{texto, win};
+
+/// Icono azul, para no confundirlo con el Veu de siempre (rojo).
+const AZUL: [u8; 3] = [37, 99, 235];
 
 // ------------------------------------------------------------------ motor
 
@@ -37,17 +39,9 @@ impl Motor {
     /// hasta que el nuevo está listo.
     fn cargar(&self, cfg: &Config) {
         let t = Instant::now();
-        let r = recursos::preparar().and_then(|(bin, modelo)| {
-            sherpa::cargar(&bin)?;
-            let fichero = vocabulario::preparar(&cfg.vocabulario, &modelo)?;
-            let rec = Reconocedor::nuevo(&modelo, cfg.hilos, fichero.as_deref().map(|f| (f, cfg.peso_vocabulario)))?;
-            crate::log!(
-                "modelo cargado de {} en {:.1} s, vocabulario de {} palabras",
-                modelo.display(),
-                t.elapsed().as_secs_f32(),
-                cfg.vocabulario.len()
-            );
-            Ok(Arc::new(rec))
+        let r = Reconocedor::nuevo(&dir_modelo(), cfg).map(|rec| {
+            crate::log!("TinyASR cargado en {:.2} s, vocabulario de {} palabras", t.elapsed().as_secs_f32(), cfg.vocabulario.len());
+            Arc::new(rec)
         });
         if let Err(e) = &r {
             crate::log!("no se pudo cargar el modelo: {e}");
@@ -145,7 +139,10 @@ fn hilo_texto(rx: Receiver<Vec<f32>>, cfg: Arc<Mutex<Config>>, motor: Arc<Motor>
             }
         };
         let t = Instant::now();
-        let bruto = rec.transcribir(&audio);
+        let bruto = rec.transcribir(&audio).unwrap_or_else(|e| {
+            crate::log!("transcribir: {e}");
+            String::new()
+        });
         let c = cfg.lock().unwrap().clone();
         let texto = texto::pulir(&bruto, &c);
         crate::log!("{:.1} s de audio en {:.2} s: {texto:?}", audio.len() as f32 / SR as f32, t.elapsed().as_secs_f32());
@@ -259,11 +256,6 @@ fn texto_activado(cfg: &Config) -> String {
 pub fn correr() {
     let cfg0 = Config::cargar();
     let cfg = Arc::new(Mutex::new(cfg0.clone()));
-    instalar::arranque_con_windows(cfg0.arrancar_con_windows);
-
-    // Otro veu.exe (al instalar una versión nueva) nos pide salir con este evento
-    let nombre: Vec<u16> = instalar::EVENTO_SALIR.encode_utf16().chain(std::iter::once(0)).collect();
-    let salir = unsafe { CreateEventW(std::ptr::null(), 1, 0, nombre.as_ptr()) } as usize;
 
     let motor = Arc::new(Motor::default());
     {
@@ -295,7 +287,6 @@ pub fn correr() {
     let i_atajo = MenuItem::new(texto_atajo(&cfg0), false, None);
     let i_activo = CheckMenuItem::new(texto_activado(&cfg0), true, true, None);
     let i_terminal = CheckMenuItem::new("Dictar también en terminales", true, cfg0.dictar_en_terminales(), None);
-    let i_arranque = CheckMenuItem::new("Arrancar con Windows", true, cfg0.arrancar_con_windows, None);
     let i_config = MenuItem::new("Configuración…", true, None);
     let i_registro = MenuItem::new("Ver el registro", true, None);
     let i_salir = MenuItem::new("Salir", true, None);
@@ -305,7 +296,6 @@ pub fn correr() {
         &i_activo,
         &i_terminal,
         &PredefinedMenuItem::separator(),
-        &i_arranque,
         &i_config,
         &i_registro,
         &PredefinedMenuItem::separator(),
@@ -330,10 +320,6 @@ pub fn correr() {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            if salir != 0 && WaitForSingleObject(salir as _, 0) == 0 {
-                crate::log!("Veu cerrado para actualizarse");
-                return;
-            }
         }
         while let Ok(ev) = MenuEvent::receiver().try_recv() {
             if ev.id == *i_activo.id() {
@@ -349,12 +335,6 @@ pub fn correr() {
                 c.excluir_apps = excl.clone();
                 atajo::con(|a| a.excluir = excl.iter().map(|x| x.to_lowercase()).collect());
                 Config::guardar_campo("excluir_apps", json!(excl));
-                fecha = fecha_config();
-            } else if ev.id == *i_arranque.id() {
-                let si = i_arranque.is_checked();
-                instalar::arranque_con_windows(si);
-                cfg.lock().unwrap().arrancar_con_windows = si;
-                Config::guardar_campo("arrancar_con_windows", json!(si));
                 fecha = fecha_config();
             } else if ev.id == *i_config.id() {
                 let _ = std::process::Command::new("notepad.exe").arg(ruta_config()).spawn();
@@ -382,8 +362,6 @@ pub fn correr() {
                 i_atajo.set_text(texto_atajo(&nueva));
                 i_activo.set_text(texto_activado(&nueva));
                 i_terminal.set_checked(nueva.dictar_en_terminales());
-                i_arranque.set_checked(nueva.arrancar_con_windows);
-                instalar::arranque_con_windows(nueva.arrancar_con_windows);
                 let antes = cfg.lock().unwrap().clone();
                 if antes.vocabulario != nueva.vocabulario || antes.peso_vocabulario != nueva.peso_vocabulario || antes.hilos != nueva.hilos {
                     // el modelo se rehace en segundo plano; mientras, sigue el de antes
@@ -396,13 +374,11 @@ pub fn correr() {
         // icono y descripción
         let activo = ACTIVO.load(Ordering::Relaxed);
         i_activo.set_checked(activo);
-        let descarga = recursos::ESTADO.lock().unwrap().clone();
         let (tip, color) = match motor.estado.lock().unwrap().as_ref() {
-            None if !descarga.is_empty() => (format!("Veu · {descarga}"), AMBAR),
             None => ("Veu · cargando el modelo…".into(), AMBAR),
             Some(Err(e)) => (format!("Veu · error: {e}"), GRIS),
             Some(Ok(_)) if !activo => ("Veu · desactivado".into(), GRIS),
-            Some(Ok(_)) => (format!("Veu · dictado local · mantén «{}»", cfg.lock().unwrap().atajo), ROJO),
+            Some(Ok(_)) => (format!("Veu PRUEBA TinyASR · mantén «{}»", cfg.lock().unwrap().atajo), AZUL),
         };
         if (tip.clone(), color) != visto {
             if color != visto.1 {

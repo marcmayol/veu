@@ -1,4 +1,4 @@
-//! Configuración en %APPDATA%\Veu\veu.json. Se crea la primera vez con los valores
+//! Configuración en veu.json, junto al exe. Se crea la primera vez con los valores
 //! por defecto y una explicación de cada campo (las claves que empiezan por «_»).
 
 use std::collections::BTreeMap;
@@ -23,7 +23,6 @@ pub struct Config {
     pub activar_desactivar: String,
     pub hilos: i32,
     pub microfono: Option<String>,
-    pub arrancar_con_windows: bool,
     pub guardar_audio: bool,
 }
 
@@ -41,7 +40,6 @@ impl Default for Config {
             activar_desactivar: "ctrl+alt+espacio".into(),
             hilos: 4,
             microfono: None,
-            arrancar_con_windows: true,
             guardar_audio: false,
         }
     }
@@ -74,9 +72,8 @@ fn defecto() -> Value {
         "hilos": 4,
         "microfono": null,
         "_microfono": "null = el predeterminado de Windows; o parte de su nombre.",
-        "arrancar_con_windows": true,
         "guardar_audio": false,
-        "_guardar_audio": "true guarda los 50 últimos dictados (audio y texto) en %LOCALAPPDATA%\\Veu\\grabaciones, para probar mejoras con tu voz. No salen de tu PC."
+        "_guardar_audio": "true guarda los 50 últimos dictados (audio y texto) en la carpeta grabaciones, junto a este fichero, para probar mejoras con tu voz. No salen de tu PC."
     })
 }
 
@@ -84,18 +81,17 @@ fn appdata(var: &str) -> PathBuf {
     std::env::var_os(var).map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
 }
 
-/// %LOCALAPPDATA%\Veu: motor, modelo y registro.
+/// La carpeta del exe: la versión de prueba no toca nada fuera de ella.
 pub fn dir_datos() -> PathBuf {
-    appdata("LOCALAPPDATA").join("Veu")
+    std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from)).unwrap_or_default()
 }
 
-/// Donde se instala el programa.
-pub fn dir_programa() -> PathBuf {
-    appdata("LOCALAPPDATA").join("Programs").join("Veu")
+pub fn dir_modelo() -> PathBuf {
+    dir_datos().join("modelo")
 }
 
 pub fn ruta_config() -> PathBuf {
-    appdata("APPDATA").join("Veu").join("veu.json")
+    dir_datos().join("veu.json")
 }
 
 pub fn ruta_log() -> PathBuf {

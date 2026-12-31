@@ -1,4 +1,4 @@
-//! Registro mínimo: una línea con fecha por mensaje en %LOCALAPPDATA%\Veu\veu.log.
+//! Registro mínimo: una línea con fecha por mensaje en veu.log, junto al exe.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
